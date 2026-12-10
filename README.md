@@ -1,47 +1,48 @@
-# FPGA Whack-a-Mole with PS/2 and VGA
+# FPGA Whack-a-Mole with PS/2, VGA, and Score History
 
-A SystemVerilog arcade game with a PS/2 keyboard interface and VGA output. Press **Enter** to start a round sequence, then hit the highlighted target with the corresponding **1–5** key. The display draws the target and score bar directly from pixel coordinates.
+The original academic game's architecture, restored with portable RTL dependencies. The PS/2 keypad controls the start screen, settings menu, five-hole game, and game-over screen. The board switches select the character and difficulty. The seven-segment display shows the current score, the last completed score, or the high score.
 
-```text
-PS/2 keyboard -> framed byte receiver -> make/break decoder -> game and score
-                                                                    |
-VGA timing counters ----------------------------------------------> renderer
-```
+## Controls
 
-## Source layout
+| Input | Action |
+| --- | --- |
+| Keypad 1 | Start a game from the menu |
+| Keypad 2 | Open the settings screen from the menu |
+| Role and speed switches | Select the pig or penguin and slow or fast mode in settings |
+| Backspace | Return to the menu |
+| Keypad 4, 5, 6 and 2, 3 | Hit the top-row and bottom-row targets, respectively |
+| Enter | Return to the menu after the game ends |
+| Show-last switch | Select last score or high score in the menu |
 
-- [`rtl/fpga_game_top.sv`](rtl/fpga_game_top.sv) connects the keyboard, game, and video outputs. It maps PS/2 Set 2 make and break codes to single events and ignores typematic repeats.
-- [`rtl/ps2_receiver.sv`](rtl/ps2_receiver.sv) synchronizes the asynchronous clock and data, captures frames, checks odd parity and the stop bit, and recovers from incomplete frames.
-- [`rtl/arcade.sv`](rtl/arcade.sv) implements the target timer, scoring, and graphics. The VGA timing uses an 800 × 525 raster with a 640 × 480 active area.
+## Run the tests
 
-## Run the testbenches
-
-With Icarus Verilog and GNU Make on PATH:
+From the repo root, with Python 3, Icarus Verilog and GNU Make:
 
 ```sh
 make test
 ```
 
-The tests require no external vectors, image files, or vendor IP.
+[`original_game_tb.sv`](tb/original_game_tb.sv) sends real PS/2 frames, exercises the state machine and role/speed settings, checks both sprite colors and all four screen assets, scores a hit, plays a second game, and checks the last/high score and active-low seven-segment outputs. Use `make test-original` for this test alone. The previous compact demo is also available via `make test-portable`; its tests cover full-frame VGA timing plus PS/2 frame errors and typematic behavior.
 
-| Bench | Checks |
-| --- | --- |
-| [`arcade_tb`](tb/arcade_tb.sv) | Scoring, missed hits, timeout, restart, and horizontal and vertical VGA timing across a complete frame |
-| [`fpga_game_top_tb`](tb/fpga_game_top_tb.sv) | Serialized PS/2 frames through the top level, parity and stop-bit rejection, timeout recovery, make and break, held-key repeats, scoring, and restart |
+On PowerShell with Icarus on PATH:
 
-Direct commands for a shell with Icarus Verilog:
-
-```sh
-iverilog -g2012 -s arcade_tb -o arcade.vvp rtl/arcade.sv tb/arcade_tb.sv
-vvp arcade.vvp
-iverilog -g2012 -s fpga_game_top_tb -o top.vvp rtl/arcade.sv rtl/ps2_receiver.sv rtl/fpga_game_top.sv tb/fpga_game_top_tb.sv
-vvp top.vvp
+```powershell
+python scripts/generate_assets.py
+$rtl = @(Get-ChildItem rtl/original -Filter '*.v' | ForEach-Object FullName)
+iverilog -g2012 -s original_game_tb -o build/original.vvp @rtl rtl/asset_roms.v rtl/ps2_receiver.sv tb/original_game_tb.sv
+if ($LASTEXITCODE -eq 0) { vvp build/original.vvp }
 ```
 
-## FPGA integration
+## RTL and assets
 
-Use `fpga_game_top` as the top module. Supply a **25.175 MHz** pixel clock, a synchronous active-high reset, and a PS/2 keyboard that supplies Set 2 scan codes. Map the RGB and sync outputs using the target board's VGA interface and assign pins for that board. The RTL exposes `active`, `target`, and `score` for debug or optional external display logic. Defaults give fifteen one-second target intervals. Board-specific integration and timing closure depend on the FPGA and pinout.
+- [`rtl/original/`](rtl/original/) keeps the 21 source filenames from the original design and the `vga_display` top-level interface. It includes the menu state machine, target generator, BCD scoring, historical score registers, display multiplexer, and VGA pixel path.
+- [`scripts/generate_assets.py`](scripts/generate_assets.py) creates four original 180 × 120 RGB444 screens and two original 90 × 60 sprites under `build/assets/`. [`rtl/asset_roms.v`](rtl/asset_roms.v) supplies the six synchronous ROM interfaces expected by the game's pixel generator.
+- [`rtl/fpga_game_top.sv`](rtl/fpga_game_top.sv) is the previous compact, procedural-graphics demo.
 
-## Project background
+The released build uses an independently written receive-only PS/2 adapter in `Ps2Interface.v` and adjusts the keyboard controller to accept Set 2 input without issuing device commands. The archived PS/2 implementation carried a third-party notice and is excluded. Other integration changes cover reset and simulation timing parameters, a deterministic score/display scan, and pixel bounds and blanking. The game follows the original screen flow, controls, and hardware scoring.
 
-The original two-person academic project drove VGA and a seven-segment score display on an FPGA. This portable release implements the gameplay and keyboard-to-video path with procedural graphics, plus new self-checking tests. The released revision has been validated in simulation.
+## Board integration
+
+Generate the ROM images from the repo root before synthesis. Use `vga_display` as the top and include `rtl/original/*.v`, `rtl/asset_roms.v`, and `rtl/ps2_receiver.sv`. The original clock divider derives a nominal 25 MHz pixel clock from a 100 MHz input. Assign the board's own VGA, PS/2, switch, LED, and seven-segment pins and IO standards. The restored version was verified in simulation. Board constraints and timing sign-off are target-specific.
+
+This release is based on a two-person academic project and preserves the team's game structure with newly generated assets.
